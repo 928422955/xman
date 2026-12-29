@@ -28,6 +28,7 @@ pub struct Login {
 #[derive(Default)]
 pub struct Session {
     pub current: Mutex<LoginState>,
+    pub database: PendingMutex<crate::storage::Database>,
     pending: PendingMutex<Option<PendingLogin>>,
     reading: AtomicBool,
 }
@@ -57,6 +58,13 @@ struct PendingLogin {
 }
 
 impl Session {
+    /// 账号切换时解除数据库绑定，旧连接由最后一个在途操作释放。
+    pub fn reset_database(&self) {
+        if let Ok(mut database) = self.database.lock() {
+            *database = Default::default();
+        }
+    }
+
     /// 标记阅读页是否仍在屏外运行，窗口缩放时据此保持它不可见。
     pub fn set_reading(&self, reading: bool) {
         self.reading.store(reading, Ordering::Relaxed);
@@ -96,6 +104,7 @@ pub async fn connected(
     if resume_web && matches!(*current, LoginState::SignedOut) {
         let url = Url::parse("https://x.com/home").unwrap();
         let mut page = login_view::open(&window, url, None)?;
+        session.reset_database();
         *current = LoginState::Web(Arc::new(Reader::new(page.finish_login()?)));
     }
     Ok(current.kind())
@@ -118,6 +127,7 @@ pub async fn disconnect(window: Window, session: State<'_, Session>) -> Result<(
         login_view::close_reader(&window)?;
     }
     login_view::clear_profile(&window).await?;
+    session.reset_database();
     *current = LoginState::SignedOut;
     Ok(())
 }
@@ -223,14 +233,17 @@ async fn authorize(
             _ = browser.recv() => None,
             result = browser_login(window, url, state.secret(), &progress) => Some(result),
         };
-        if let Some(Ok(code)) = outcome {
-            break (code, browser_verifier);
+        match outcome {
+            Some(Ok(code)) => break (code, browser_verifier),
+            Some(Err(reason)) => {
+                let _ = progress.send("browser");
+                let _ = progress.send(reason);
+                browser.recv().await.ok_or("cancelled")?;
+            }
+            None => {}
         }
         page.set_visible(true)?;
         let _ = progress.send("ready");
-        if let Some(Err(reason)) = outcome {
-            let _ = progress.send(reason);
-        }
     };
     drop(page);
     let _ = progress.send("confirming");
@@ -282,5 +295,6 @@ pub async fn connect(
         return Err("cancelled");
     }
     *current = outcome?;
+    session.reset_database();
     current.kind().ok_or("登录已结束")
 }

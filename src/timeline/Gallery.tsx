@@ -25,6 +25,8 @@ export function Gallery({ media }: { media: Post['media'] }) {
           <button
             type="button"
             key={entry.item.media_key}
+            data-media-url={entry.payload.url}
+            data-media-video={video}
             className={multiple ? 'gallery-cell' : 'gallery-cell gallery-single'}
             aria-label={video ? '播放视频' : '查看第 ' + (position + 1) + ' 张图片'}
             onClick={() => {

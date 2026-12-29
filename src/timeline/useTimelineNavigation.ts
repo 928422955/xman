@@ -1,10 +1,8 @@
 /** 控制主导航、搜索和可逐级返回的个人页与会话。 */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  isReading,
   markNotificationsRead,
   openExternal,
-  readUnreadNotifications,
   type Author,
   type ConnectionKind,
   type Home,
@@ -15,6 +13,7 @@ import {
 } from '@/protocol'
 import { readFeedCache } from './feedCache'
 import type { Post } from './posts'
+import { useSearchHistory } from './useSearchHistory'
 
 type Panel = 'home' | 'explore' | 'search' | 'notifications' | 'bookmarks'
 export interface ConnectionsTarget {
@@ -62,91 +61,21 @@ export function sameTimelineNavigation(prev: TimelineNavigation, next: TimelineN
     && prev.setNotificationFilter === next.setNotificationFilter
 }
 
-const recentSearchKey = 'xman-recent-searches-v1'
-const recentSearchLimit = 8
-
-/** 读取最近搜索关键词，损坏或格式不符时按空列表处理。 */
-function readRecentSearches(): string[] {
-  try {
-    const raw = localStorage.getItem(recentSearchKey)
-    if (!raw) {
-      return []
-    }
-    const value = JSON.parse(raw) as unknown
-    if (!Array.isArray(value)) {
-      return []
-    }
-    return value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())).slice(0, recentSearchLimit)
-  } catch {
-    return []
-  }
-}
-
-/** 持久化最近搜索关键词，存储不可用时只保留当前会话记录。 */
-function writeRecentSearches(values: string[]) {
-  try {
-    localStorage.setItem(recentSearchKey, JSON.stringify(values))
-  } catch {
-    // 存储不可用时不影响搜索。
-  }
-}
-
 /** 保留各主页面和上层详情，关闭时恢复触发控件的焦点。 */
 export function useTimelineNavigation(web: boolean) {
   const [panel, setPanel] = useState<Panel>('home')
   const [tab, setTab] = useState<Home['kind']>('following')
   const [stack, setStack] = useState<Level[]>([])
-  const [query, setQuery] = useState('')
-  const [remote, setRemote] = useState<Search>()
-  const [searchRevision, setSearchRevision] = useState(0)
+  const [searchTarget, setSearchTarget] = useState<Search>()
+  const searchHistory = useSearchHistory()
+  const { remember } = searchHistory
   const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>('all')
   const [composer, setComposer] = useState<ComposeTarget | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [unread, setUnread] = useState(0)
-  const [recentSearches, setRecentSearches] = useState<string[]>(() => readRecentSearches())
   const searchBox = useRef<HTMLInputElement>(null)
-  const results = useRef<HTMLDivElement>(null)
-  const viewingNotifications = useRef(false)
   const markedNotifications = useRef('')
   const detail = stack.at(-1)
-  viewingNotifications.current = web && panel === 'notifications' && !detail
-
-  useEffect(() => {
-    if (!web) {
-      setUnread(0)
-      markedNotifications.current = ''
-      return
-    }
-    let cancelled = false
-    /** 仅在窗口可见且没有手动读取时查询未读数量。 */
-    async function refreshUnread() {
-      if (document.hidden || viewingNotifications.current || isReading()) {
-        return
-      }
-      try {
-        const result = await readUnreadNotifications()
-        if (!cancelled) {
-          setUnread(Math.max(0, result.count ?? 0))
-        }
-      } catch {
-        // 未读角标失败不打断阅读，下次轮询继续尝试。
-      }
-    }
-    void refreshUnread()
-    const timer = window.setInterval(() => { void refreshUnread() }, 60_000)
-    /** 窗口恢复时补查一次未读数。 */
-    function onFocus() {
-      void refreshUnread()
-    }
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onFocus)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-      window.removeEventListener('focus', onFocus)
-      document.removeEventListener('visibilitychange', onFocus)
-    }
-  }, [web])
 
   useEffect(() => {
     if (web && panel === 'notifications' && !detail) {
@@ -176,6 +105,7 @@ export function useTimelineNavigation(web: boolean) {
     setStack(current => current.length ? [] : current)
     setPanel(current => current === next ? current : next)
     if (next === 'search') {
+      setSearchTarget(undefined)
       requestAnimationFrame(() => {
         searchBox.current?.focus()
         searchBox.current?.select()
@@ -192,82 +122,17 @@ export function useTimelineNavigation(web: boolean) {
     navigate('home')
   }, [panel, detail, navigate, showLatest])
 
-  /** 输入过程只在本地过滤，不把每次按键发送到站点。 */
-  const changeQuery = useCallback((value: string) => {
-    setQuery(value)
-    setRemote(undefined)
-    results.current?.scrollTo(0, 0)
-  }, [])
-
-  /** 把关键词放到最近搜索顶部并去重。 */
-  const rememberSearch = useCallback((value: string) => {
-    const next = value.trim()
-    if (!next) {
+  /** 搜索框、历史、趋势和话题共用提交入口，只有确认后的关键词进入历史。 */
+  const searchFor = useCallback((value: string, order: Search['order'] = 'top') => {
+    const query = value.trim()
+    if (!query) {
       return
     }
-    setRecentSearches(current => {
-      const updated = [next, ...current.filter(item => item.toLowerCase() !== next.toLowerCase())]
-        .slice(0, recentSearchLimit)
-      writeRecentSearches(updated)
-      return updated
-    })
-  }, [])
-
-  /** 明确提交时才执行站内搜索。 */
-  const submit = useCallback((order: Search['order']) => {
-    if (web && query.trim()) {
-      setRemote({ kind: 'search', query: query.trim(), order })
-      setSearchRevision(current => current + 1)
-      rememberSearch(query)
-    }
-  }, [web, query, rememberSearch])
-
-  /** 从话题标签或站内链接直接打开一次站内搜索。 */
-  const searchFor = useCallback((value: string) => {
-    const next = value.trim()
-    setQuery(next)
-    setStack([])
+    remember(query)
+    setSearchTarget({ kind: 'search', query, order })
+    setStack(current => current.length ? [] : current)
     setPanel('search')
-    if (web && next) {
-      setRemote({ kind: 'search', query: next, order: 'top' })
-      setSearchRevision(current => current + 1)
-      rememberSearch(next)
-    } else {
-      setRemote(undefined)
-    }
-    requestAnimationFrame(() => {
-      searchBox.current?.focus()
-      searchBox.current?.select()
-    })
-  }, [web, rememberSearch])
-
-  /** 从最近搜索重新打开热门的远程搜索。 */
-  const searchRecent = useCallback((value: string) => {
-    const next = value.trim()
-    if (!next) {
-      return
-    }
-    setQuery(next)
-    setStack([])
-    setPanel('search')
-    if (web) {
-      setRemote({ kind: 'search', query: next, order: 'top' })
-      setSearchRevision(current => current + 1)
-      rememberSearch(next)
-    } else {
-      setRemote(undefined)
-    }
-    requestAnimationFrame(() => {
-      searchBox.current?.focus()
-      searchBox.current?.select()
-    })
-  }, [web, rememberSearch])
-
-  /** 清空本地最近搜索记录。 */
-  const clearRecentSearches = useCallback(() => {
-    setRecentSearches([])
-    writeRecentSearches([])
-  }, [])
+  }, [remember])
 
   /** 详情层数有限，每层保留自己的滚动容器。 */
   const push = useCallback((page: Detail, origin?: HTMLElement) => {
@@ -368,15 +233,15 @@ export function useTimelineNavigation(web: boolean) {
     })
   }, [])
 
-  /** 优先返回上一层详情，其次回到首页。 */
+  /** 优先返回详情来源，搜索结果先回到最近搜索。 */
   const back = useCallback(() => {
     if (!detail) {
-      navigate('home')
+      navigate(panel === 'search' && searchTarget ? 'search' : 'home')
       return
     }
     setStack(stack.slice(0, -1))
     requestAnimationFrame(() => detail.origin?.focus({ preventScroll: true }))
-  }, [detail, stack, navigate])
+  }, [detail, stack, navigate, panel, searchTarget])
 
   /** 只在网页会话里打开底部发帖面板，保留回复或引用目标。 */
   const openComposer = useCallback((target: ComposeTarget = {}) => {
@@ -397,10 +262,9 @@ export function useTimelineNavigation(web: boolean) {
   }, [])
 
   return {
-    web, panel, tab, setTab, stack, detail, query, remote, searchRevision, searchBox, results,
-    notificationFilter, setNotificationFilter, composer, refreshKey, unread,
-    recentSearches, searchRecent, clearRecentSearches,
-    navigate, home, changeQuery, submit, searchFor, openPost, openThread, openLink, openExternalUrl,
+    web, panel, tab, setTab, stack, detail, searchTarget, searchHistory, searchBox,
+    notificationFilter, setNotificationFilter, composer, refreshKey, unread, setUnread,
+    navigate, home, searchFor, openPost, openThread, openLink, openExternalUrl,
     openProfile: web ? openProfile : undefined, openConnections: web ? openConnections : undefined,
     switchProfile, back, showLatest,
     openComposer, closeComposer, refreshActive,

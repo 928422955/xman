@@ -49,6 +49,12 @@ pub async fn timeline(
             if matches!(result, Err("expired")) {
                 login_view::close_reader(&window)?;
                 *active = LoginState::SignedOut;
+                session.reset_database();
+            }
+            if let Ok(page) = &result {
+                if let Ok(mut database) = session.database.lock() {
+                    database.identify(&page["account"]);
+                }
             }
             return result;
         }
@@ -95,6 +101,9 @@ pub async fn timeline(
         request = request.query(&[("pagination_token", page)]);
     }
     token.account = Some(account.clone());
+    if let Ok(mut database) = session.database.lock() {
+        database.identify(&account);
+    }
     match fetch(request).await {
         Ok(posts) => Ok(json!({ "account": account, "posts": posts })),
         Err(error) => {
@@ -288,6 +297,7 @@ async fn settle_reader(
     if matches!(&result, Err("expired")) {
         login_view::close_reader(window)?;
         *current = LoginState::SignedOut;
+        session.reset_database();
     }
     result
 }

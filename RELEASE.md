@@ -16,13 +16,17 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 
 密钥只生成一次。把私钥和密码分开备份，不要放进仓库。后续版本沿用同一把密钥，否则旧客户端无法验证新版本。建议限制 `main` 和 `v*` 标签的写入权限。Tauri 更新签名不代替 Apple 公证或 Windows 代码签名。
 
-私有仓库的正式版从应用进程的环境变量 `XMAN_UPDATE_TOKEN` 读取本机授权。使用仅限本仓库、仅有 Contents 读取权限的 GitHub 细粒度令牌，不用签名私钥，也不要写入 Vite 变量。通过桌面图标启动时需要让应用进程继承该变量，仅在终端里设置不会改变已经启动的应用。未配置时仍可登录 GitHub 手动安装。公开仓库构建的版本直接读取公开 Release，不需要令牌。
+私有仓库的正式版可通过已登录且有仓库读取权限的 GitHub CLI（`gh`）检查并下载更新，不必再配置令牌。macOS 从桌面启动也会查找 Homebrew 的安装目录。没有可用的 CLI 授权时，点击「查看发布页」可在浏览器中登录 GitHub 手动安装。后台检查不会打开浏览器。
+
+公开版本直接读取公开 Release，不依赖 GitHub CLI 或令牌。私有构建也先检查公开地址，无法公开访问时才依次尝试 `XMAN_UPDATE_TOKEN` 和 CLI。令牌只需本仓库的 Contents 读取权限，不要写进应用或 Vite 变量。所有应用内更新均需通过签名验证。旧版 `0.1.0` 不包含此回退逻辑。
 
 ## 发布版本
 
-1. 修改 `package.json` 的 `version`，使用递增的 `主版本.次版本.修订号`。首版已是 `0.1.0`。
-2. 审查并提交变更，推送到 `main`。普通推送和合入主分支的 PR 只执行 TypeScript 检查和 Rust 测试。
-3. 在要发布的提交上打标签并单独推送。标签必须与应用版本一致，且提交必须已在 `main` 历史中。
+Desktop 流水线仅在推送新的 `v主版本.次版本.修订号` 标签时构建。普通分支推送和 PR 不触发。请在提交前运行 `pnpm exec tsc --noEmit` 和 `cargo test --locked --manifest-path src-tauri/Cargo.toml`。
+
+1. 递增 `package.json` 和 `src-tauri/Cargo.toml` 的版本号，运行 `cargo check --manifest-path src-tauri/Cargo.toml` 同步锁文件。
+2. 审查并提交变更，先推送到 `main`。
+3. 在要发布的提交上打标签并单独推送。标签必须与 `package.json` 版本一致，且提交必须已在 `main` 历史中。
 
 ```sh
 tag="v$(node -p "require('./package.json').version")"

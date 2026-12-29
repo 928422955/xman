@@ -77,7 +77,7 @@ export function useLogin(expired: boolean, onConnected: (kind: LoginKind) => voi
     if (phase !== 'loading' && phase !== 'ready' && phase !== 'browser') {
       return
     }
-    /** 本地工具栏获得焦点时支持键盘返回。 */
+    /** 本地页面获得焦点时支持键盘返回。 */
     function cancelOnEscape(event: KeyboardEvent) {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         void cancel()

@@ -1,8 +1,7 @@
 /** 管理关注和粉丝列表的本地缓存、刷新与游标分页。 */
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { ProtocolError, readConnections, type Author, type ConnectionKind } from '@/protocol'
+import { ProtocolError, readConnections, userStorage, type Author, type ConnectionKind } from '@/protocol'
 
-const prefix = 'xman-connections-v1:'
 const freshFor = 60_000
 const maxUsers = 200
 
@@ -15,32 +14,7 @@ interface ConnectionsCache {
 
 /** 生成稳定的用户列表缓存键。 */
 function cacheKey(username: string, kind: ConnectionKind) {
-  return prefix + kind + ':' + username.toLowerCase()
-}
-
-/** 只接受结构完整的近期缓存，损坏内容按首次打开处理。 */
-function readCache(username: string, kind: ConnectionKind): ConnectionsCache | null {
-  try {
-    const raw = localStorage.getItem(cacheKey(username, kind))
-    if (!raw) {
-      return null
-    }
-    const value = JSON.parse(raw) as Partial<ConnectionsCache>
-    if (!Array.isArray(value.users) || typeof value.saved_at !== 'number') {
-      return null
-    }
-    if (Date.now() - value.saved_at > 7 * 24 * 60 * 60 * 1000) {
-      return null
-    }
-    return {
-      users: value.users,
-      cursor: value.cursor,
-      account: value.account ?? null,
-      saved_at: value.saved_at,
-    }
-  } catch {
-    return null
-  }
+  return kind + ':' + username.toLowerCase()
 }
 
 /** 写入列表首屏和游标，超出缓存上限时丢弃游标以免跳过内容。 */
@@ -58,10 +32,8 @@ function writeCache(
     account,
     saved_at: Date.now(),
   }
-  try {
-    localStorage.setItem(cacheKey(username, kind), JSON.stringify(payload))
-  } catch {
-    // 存储不可用时保留当前内存列表。
+  if (!account || account.id === userStorage().id) {
+    void userStorage().write('connections', cacheKey(username, kind), payload)
   }
 }
 
@@ -86,16 +58,16 @@ export function useConnections(
   onDisconnect: (expired: boolean) => void,
   refreshKey = 0,
 ) {
-  const [initial] = useState(() => readCache(username, kind))
-  const [users, setUsers] = useState<Author[]>(() => initial?.users ?? [])
-  const [account, setAccount] = useState<Author | null | undefined>(initial?.account)
-  const [cursor, setCursor] = useState<string | undefined>(initial?.cursor)
-  const [loaded, setLoaded] = useState(Boolean(initial))
+  const [users, setUsers] = useState<Author[]>([])
+  const [account, setAccount] = useState<Author | null>()
+  const [cursor, setCursor] = useState<string>()
+  const [loaded, setLoaded] = useState(false)
+  const [restored, setRestored] = useState(false)
   const [loading, setLoading] = useState<'refresh' | 'more'>()
   const [error, setError] = useState('')
   const [moreError, setMoreError] = useState('')
   const busy = useRef(false)
-  const lastLoaded = useRef(initial?.saved_at ?? 0)
+  const lastLoaded = useRef(0)
   const refreshSeen = useRef(refreshKey)
   const viewport = useRef<HTMLDivElement>(null)
 
@@ -105,6 +77,8 @@ export function useConnections(
       return false
     }
     busy.current = true
+    setRestored(true)
+    const storage = userStorage()
     setLoading(next ? 'more' : 'refresh')
     if (next) {
       setMoreError('')
@@ -114,6 +88,9 @@ export function useConnections(
     }
     try {
       const result = await readConnections(username, kind, next ?? null)
+      if (storage !== userStorage()) {
+        return true
+      }
       const member = result.account ?? account ?? null
       setAccount(member)
       if (next) {
@@ -157,13 +134,36 @@ export function useConnections(
   }
 
   useEffect(() => {
-    if (!web || !active || busy.current || error) {
+    if (!active || !web || restored) {
+      return
+    }
+    let cancelled = false
+    void userStorage().read<ConnectionsCache>('connections', cacheKey(username, kind)).then(cached => {
+      if (cancelled || busy.current) {
+        return
+      }
+      if (cached && Array.isArray(cached.users)) {
+        setUsers(cached.users)
+        setAccount(cached.account)
+        setCursor(cached.cursor)
+        lastLoaded.current = cached.saved_at
+        setLoaded(true)
+      }
+      setRestored(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [active, web, restored, username, kind])
+
+  useEffect(() => {
+    if (!web || !active || !restored || busy.current || error) {
       return
     }
     if (!loaded || Date.now() - lastLoaded.current > freshFor) {
       void load()
     }
-  }, [web, active, loaded, error])
+  }, [web, active, restored, loaded, error])
 
   useEffect(() => {
     if (refreshSeen.current === refreshKey) {

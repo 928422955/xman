@@ -15,11 +15,17 @@
 
 `web` 表示由站点页面维护登录状态，`authorized` 表示应用授权。网页登录后的阅读和互动使用该会话的 cookie 直接请求 X 官方网页接口，不再抓取页面 DOM。冷启动恢复标记仅用于决定是否重开登录会话。用户明确退出或站点确认登录过期后清除标记。切换页面和网络错误保留标记。
 
+## 本机与账号数据
+
+- `user_storage` 接收 `userId`、`table`、`key` 和 `operation`。可操作的表仅限 `feed`、`connections`、`history`、`translation`、`draft`，操作为 `read`、`write`、`delete`。主窗口只能访问宿主已确认的当前账号；没有数字 ID 时不读写公共库。
+- `window_shortcut` 返回当前全局组合键或 `null`。调用 `set_window_shortcut({ value })` 注册，传入 `null` 解除。只对主窗口开放。
+- `media_image({ url })` 返回图片字节，`save_media({ url, video })` 由系统对话框选择保存位置。主窗口和预览窗口均可调用，取消保存返回 `false`。
+
 ## 客户端更新
 
 | 操作 | 桌面命令 | 入参 | 成功结果 |
 | --- | --- | --- | --- |
-| 检查新版 | `check_update` | 无 | `{ version: string; ready: boolean }` 或 `null` |
+| 检查新版 | `check_update` | 无 | 新版 `{ version: string; ready: boolean }`、手动更新 `{ releases: string }` 或无更新 `null` |
 | 下载并验签 | `download_update` | `progress: Channel<number>` | 无 |
 | 安装并重启 | `install_update` | 无 | 重启应用 |
 
@@ -38,13 +44,15 @@
 | 通知 | `notifications` | `filter` 取 `all`、`priority` 或 `mentions` | 顶栏通知或抽屉 |
 | 搜索 | `search` | `query`、`order: 'top'` | 搜索框回车或热门 |
 | 搜索 | `search` | `query`、`order: 'latest'` | 最新 |
+| 搜索 | `search` | `query`、`order: 'people'` | 用户 |
+| 搜索 | `search` | `query`、`order: 'media'` | 媒体 |
 | 用户 | `profile` | `username`、`tab: 'posts'` | 作者头像或昵称 |
 | 用户 | `profile` | `username`、`tab: 'replies'` | 用户页回复 |
 | 用户 | `profile` | `username`、`tab: 'media'` | 用户页媒体 |
 | 用户 | `profile` | `username`、`tab: 'likes'` | 本人主页喜欢 |
 | 帖子 | `thread` | `username`、`id` | 正文或媒体网格 |
 
-本地搜索仅过滤已加载的关注列表。搜索词提交时才交给站点。站内地址由 Rust 的 `Resource` 构造，页面无法传入任意网址或脚本。
+站内搜索在没有关键词时展示最近搜索和探索趋势，允许提前选择分类。输入期间只匹配最近搜索，提交后才读取对应分类。仅支持关注动态的授权方式只能查找已加载的关注帖子。站内地址由 Rust 的 `Resource` 构造，页面无法传入任意网址或脚本。
 
 `readConnections(username, kind, cursor)` 调用 `connections`，`kind` 取 `followers` 或 `following`，返回 `ConnectionsResult`（`account`、`users`、`meta.next_token`）。个人页的关注和粉丝数字直接进入该列表，列表按游标继续读取。
 

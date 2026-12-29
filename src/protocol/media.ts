@@ -37,3 +37,13 @@ export async function closeMediaWindow(): Promise<void> {
 export async function fetchMediaVideo(url: string): Promise<ArrayBuffer> {
   return request('media_video', { url })
 }
+
+/** 只获取可供复制的站内图片。 */
+export function fetchMediaImage(url: string) {
+  return request('media_image', { url })
+}
+
+/** 宿主负责选择路径并保存，用户取消时返回 false。 */
+export function saveMedia(url: string, video: boolean) {
+  return request('save_media', { url, video })
+}

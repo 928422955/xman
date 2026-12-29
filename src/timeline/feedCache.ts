@@ -1,5 +1,5 @@
 /** 按阅读目标持久化首屏，启动时先展示本地内容再在后台刷新。 */
-import type { Author, Profile, ReadingTarget, Trend } from '@/protocol'
+import { userStorage, type Author, type Profile, type ReadingTarget, type Trend } from '@/protocol'
 import type { NotificationItem, Post } from './posts'
 
 const prefix = 'xman-feed-v1:'
@@ -81,58 +81,63 @@ export function newerStatus(left?: string, right?: string) {
   return current.length > previous.length || (current.length === previous.length && current > previous)
 }
 
-/** 只接受结构完整的近期缓存，损坏或过期内容直接忽略。 */
+/** 内存只保存当前会话近期使用的页面。 */
 export function readFeedCache(target: ReadingTarget): CachedFeed | null {
-  const key = pageKey(target)
-  const remembered = memory.get(key)
-  if (remembered) {
-    if (Date.now() - remembered.saved_at <= maxAge) {
-      return remembered
+  const value = memory.get(pageKey(target))
+  return value && Date.now() - value.saved_at <= maxAge ? value : null
+}
+
+/** 从数据库恢复和从网络写入共用内存上限，最近更新的页面最后淘汰。 */
+function keepFeed(key: string, value: CachedFeed) {
+  memory.delete(key)
+  if (memory.size >= 36) {
+    const oldest = memory.keys().next().value
+    if (oldest) {
+      memory.delete(oldest)
     }
-    memory.delete(key)
   }
-  try {
-    const raw = localStorage.getItem(prefix + key)
-    if (!raw) {
-      return null
-    }
-    const value = JSON.parse(raw) as Partial<CacheInput>
-    if ((value.version !== 3 && value.version !== 4) || !Array.isArray(value.posts) || typeof value.saved_at !== 'number') {
-      return null
-    }
-    if (Date.now() - value.saved_at > maxAge) {
-      return null
-    }
-    const posts = value.posts.map(post => {
-      const media = Array.isArray(post.media) ? post.media : (Array.isArray(post.photos) ? post.photos : [])
-      return {
-        ...post,
-        media,
-        photos: media.filter(item => item.type === 'photo' && Boolean(item.url)),
-      }
-    })
-    const result: CachedFeed = {
-      posts,
-      notifications: Array.isArray(value.notifications) ? value.notifications : undefined,
-      trends: Array.isArray(value.trends)
-        ? value.trends.filter((item): item is Trend => Boolean(item)
-          && typeof item === 'object'
-          && typeof item.id === 'string'
-          && typeof item.name === 'string')
-        : undefined,
-      users: Array.isArray(value.users) ? value.users : undefined,
-      cursor: value.cursor,
-      top_cursor: typeof value.top_cursor === 'string' ? value.top_cursor : undefined,
-      account: value.account ?? null,
-      profile: value.profile,
-      newest_id: value.newest_id,
-      saved_at: value.saved_at,
-    }
-    memory.set(key, result)
-    return result
-  } catch {
+  memory.set(key, value)
+}
+
+/** 按需读取数据库，仅在旧快照明确属于当前账号时才迁移。 */
+export async function restoreFeedCache(target: ReadingTarget): Promise<CachedFeed | null> {
+  const storage = userStorage()
+  if (!storage.id) {
     return null
   }
+  const key = pageKey(target)
+  let value = await storage.read<CachedFeed>('feed', key)
+  if (storage !== userStorage()) {
+    return null
+  }
+  if (!value) {
+    try {
+      const legacy = JSON.parse(localStorage.getItem(prefix + key) ?? 'null') as CacheInput | null
+      if (!legacy || legacy.account?.id !== storage.id || !Array.isArray(legacy.posts)
+        || legacy.version !== 4 || Date.now() - legacy.saved_at > maxAge) {
+        return null
+      }
+      value = legacy
+      void storage.write('feed', key, legacy).then(saved => {
+        if (!saved || storage !== userStorage()) {
+          return
+        }
+        if (key === 'home:following' && legacy.account) {
+          const { id, username } = legacy.account
+          localStorage.setItem('xman-legacy-draft-owner', JSON.stringify({ id, username }))
+        }
+        localStorage.removeItem(prefix + key)
+      }).catch(() => {})
+    } catch {
+      return null
+    }
+  }
+  if (!Array.isArray(value.posts) || (value.account && value.account.id !== storage.id)) {
+    return null
+  }
+  const latest = readFeedCache(target) ?? value
+  keepFeed(key, latest)
+  return latest
 }
 
 /** 写入首屏、旧页游标和最新水位，裁剪时丢弃游标以免跳过未缓存内容。 */
@@ -158,33 +163,14 @@ export function writeFeedCache(target: ReadingTarget, value: Omit<CachedFeed, 's
     newest_id: value.newest_id,
     saved_at: Date.now(),
   }
-  memory.set(key, cached)
-  try {
-    const payload: CacheInput = {
-      version: 4,
-      ...cached,
-    }
-    localStorage.setItem(prefix + key, JSON.stringify(payload))
-  } catch {
-    // 存储不可用时继续使用内存列表，不影响阅读。
+  keepFeed(key, cached)
+  const storage = userStorage()
+  if (storage.id && (!cached.account || cached.account.id === storage.id)) {
+    void storage.write('feed', key, cached)
   }
 }
 
-/** 退出或会话失效时丢弃所有账号相关内容。 */
+/** 注销时只释放内存，独立数据库保留给对应账号下次使用。 */
 export function clearFeedCache() {
   memory.clear()
-  try {
-    const keys: string[] = []
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index)
-      if (key?.startsWith(prefix)) {
-        keys.push(key)
-      }
-    }
-    for (const key of keys) {
-      localStorage.removeItem(key)
-    }
-  } catch {
-    // 存储不可用时没有可清理的内容。
-  }
 }

@@ -62,7 +62,8 @@ export const ReadingPage = memo(function ReadingPage({ target, active, covered =
     }
   }, [active, covered, mounted])
 
-  const media = target.kind === 'profile' && target.tab === 'media'
+  const media = (target.kind === 'profile' && target.tab === 'media')
+    || (target.kind === 'search' && target.order === 'media')
   const people = target.kind === 'search' && target.order === 'people'
   const removeOnDeactivate = target.kind === 'bookmarks'
     ? 'bookmark'

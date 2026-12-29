@@ -215,7 +215,7 @@ export function ProfileHeader({ author, profile, own, navigation, onDisconnect }
   }
 
   return (
-    <section className="profile-header">
+    <section className="profile-header" data-username={user.username}>
       <div className="profile-banner">
         {user.banner_url && (
           <img

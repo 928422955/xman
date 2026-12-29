@@ -1,5 +1,6 @@
 //! 管理主窗口内的 X 登录区域、第三方弹窗和登录后的阅读页面。
 use crate::auth::Session;
+use crate::login_chrome::LoginChrome;
 use std::time::Duration;
 use tauri::{
     ipc::Channel,
@@ -7,13 +8,13 @@ use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewBuilder,
     WebviewUrl, WebviewWindowBuilder, Window, WindowEvent, Wry,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 const LABEL: &str = "x-login";
 const POPUP: &str = "x-login-provider";
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const PROFILE: [u8; 16] = *b"xman-login-store";
-const TOOLBAR: f64 = 56.0;
+const ACTIONS_HEIGHT: f64 = if cfg!(target_os = "macos") { 0.0 } else { 32.0 };
 pub const CALLBACK: &str = "http://127.0.0.1:43827/oauth/callback";
 
 /// 区分网页到达首页与真正收到应用授权码。
@@ -24,13 +25,14 @@ pub enum LoginResult {
 
 type LoginResponse = Result<LoginResult, &'static str>;
 
-/// 登录时为工具栏留出高度，恢复时在可视区外创建页面，避免短暂遮住主界面。
-fn bounds(window: &Window, restoring: bool) -> Result<Rect, &'static str> {
+/// 登录页从窗口顶端开始，后台阅读页始终位于可视区外。
+fn bounds(window: &Window, reading: bool) -> Result<Rect, &'static str> {
     let scale = window.scale_factor().map_err(|_| "无法获取窗口缩放比例")?;
     let size = window.inner_size().map_err(|_| "无法获取窗口大小")?.to_logical::<f64>(scale);
+    let height = if reading { size.height } else { size.height - ACTIONS_HEIGHT };
     Ok(Rect {
-        position: LogicalPosition::new(0.0, if restoring { -size.height } else { TOOLBAR }).into(),
-        size: LogicalSize::new(size.width.max(1.0), (size.height - TOOLBAR).max(1.0)).into(),
+        position: LogicalPosition::new(0.0, if reading { -size.height } else { 0.0 }).into(),
+        size: LogicalSize::new(size.width.max(1.0), height.max(1.0)).into(),
     })
 }
 
@@ -47,13 +49,10 @@ pub fn resize(window: &Window, event: &WindowEvent) {
         return;
     }
     if let Some(view) = window.get_webview(LABEL) {
-        let window = window.clone();
-        tauri::async_runtime::spawn(async move {
-            let reading = window.state::<Session>().is_reading();
-            if let Ok(rect) = bounds(&window, reading) {
-                let _ = view.set_bounds(rect);
-            }
-        });
+        let reading = window.state::<Session>().is_reading();
+        if let Ok(rect) = bounds(window, reading) {
+            let _ = view.set_bounds(rect);
+        }
     }
 }
 
@@ -128,16 +127,28 @@ fn provider_host(url: &Url) -> Option<&'static str> {
     }
 }
 
+/// 记录被拒绝的导航来源，不输出登录路径、参数或验证码。
+fn allow_login_navigation(url: &Url) -> bool {
+    if url.as_str() == "about:blank" || on_x(url) || provider_host(url).is_some() {
+        return true;
+    }
+    eprintln!("登录导航被拒绝：{}://{}", url.scheme(), url.host_str().unwrap_or_default());
+    false
+}
+
 /// 为网页原本的 window.open 提供关联子窗口，保留浏览器管理的 opener。
 fn open_popup(
     app: &AppHandle,
     target: &Url,
     features: NewWindowFeatures,
-    events: &mpsc::Sender<&'static str>,
     state: Option<String>,
     result: mpsc::Sender<Result<String, &'static str>>,
 ) -> NewWindowResponse<Wry> {
-    if events.is_closed() || (provider_host(target).is_none() && target.as_str() != "about:blank") {
+    if result.is_closed() {
+        return NewWindowResponse::Deny;
+    }
+    if provider_host(target).is_none() && target.as_str() != "about:blank" {
+        eprintln!("登录弹窗被拒绝：{}://{}", target.scheme(), target.host_str().unwrap_or_default());
         return NewWindowResponse::Deny;
     }
     if let Some(existing) = app.get_webview_window(POPUP) {
@@ -145,6 +156,7 @@ fn open_popup(
         let _ = existing.set_focus();
         return NewWindowResponse::Deny;
     }
+    let callback = result.clone();
     let builder = WebviewWindowBuilder::new(app, POPUP, WebviewUrl::External("about:blank".parse().unwrap()))
         .window_features(features)
         .title(provider_host(target).unwrap_or("登录"))
@@ -156,10 +168,10 @@ fn open_popup(
         .on_download(|_, _| false)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_navigation(move |url| {
-            if handle_callback(url, state.as_deref(), &result) {
+            if handle_callback(url, state.as_deref(), &callback) {
                 return false;
             }
-            url.as_str() == "about:blank" || on_x(url) || provider_host(url).is_some()
+            allow_login_navigation(url)
         })
         .on_page_load(|window, page| {
             if let Some(host) = provider_host(page.url()).or_else(|| on_x(page.url()).then_some("x.com")) {
@@ -171,7 +183,7 @@ fn open_popup(
     match builder.build() {
         Ok(window) => NewWindowResponse::Create { window },
         Err(_) => {
-            let _ = events.try_send("无法打开登录窗口，请重试");
+            let _ = result.try_send(Err("无法打开登录窗口，请重试"));
             NewWindowResponse::Deny
         }
     }
@@ -231,9 +243,9 @@ pub async fn clear_profile(window: &Window) -> Result<(), &'static str> {
 /// 原生回调只写入队列，避免 WebView 析构期间同步访问主窗口。
 pub struct LoginView {
     view: Webview,
-    events: mpsc::Receiver<&'static str>,
+    chrome: Option<LoginChrome>,
+    loaded: watch::Receiver<bool>,
     response: mpsc::Receiver<Result<String, &'static str>>,
-    home: mpsc::Receiver<()>,
     authorization_url: Option<Url>,
     observed_home: bool,
     reading: bool,
@@ -260,9 +272,7 @@ pub fn open(
     state: Option<String>,
 ) -> Result<LoginView, &'static str> {
     let (result, response) = mpsc::channel(1);
-    let (arrived, home) = mpsc::channel(1);
-    let (updates, events) = mpsc::channel(16);
-    let popup_progress = updates.clone();
+    let (updates, loaded) = watch::channel(false);
     let popup_result = result.clone();
     let popup_state = state.clone();
     let authorization_url = state.as_ref().map(|_| url.clone());
@@ -272,29 +282,21 @@ pub fn open(
         .devtools(false)
         .focused(!restoring)
         .on_new_window(move |target, features| {
-            open_popup(&app, &target, features, &popup_progress, popup_state.clone(), popup_result.clone())
+            open_popup(&app, &target, features, popup_state.clone(), popup_result.clone())
         })
         .on_download(|_, _| false)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_navigation(move |target| {
-            if arrived.is_closed() {
+            if result.is_closed() {
                 return on_x(target);
             }
             if handle_callback(target, state.as_deref(), &result) {
                 return false;
             }
-            if reached_home(target) {
-                let _ = arrived.try_send(());
-                return state.is_none();
-            }
-            target.as_str() == "about:blank" || on_x(target) || provider_host(target).is_some()
+            allow_login_navigation(target)
         })
         .on_page_load(move |_, page| {
-            let phase = match page.event() {
-                PageLoadEvent::Started => "loading",
-                PageLoadEvent::Finished => "ready",
-            };
-            let _ = updates.try_send(phase);
+            let _ = updates.send(matches!(page.event(), PageLoadEvent::Finished));
         });
     #[cfg(target_os = "macos")]
     let builder = builder.profile_identifier(PROFILE)
@@ -306,13 +308,21 @@ pub fn open(
     let builder = builder.data_directory(
         window.path().app_local_data_dir().map_err(|_| "无法打开本地登录目录")?.join(LABEL)
     );
+    let chrome = if restoring {
+        None
+    } else {
+        Some(LoginChrome::enter(window, authorization_url.is_some())?)
+    };
     let rect = bounds(window, restoring)?;
-    let view = window.add_child(builder, rect.position, rect.size)
-        .map_err(|_| "无法打开 X 登录页，请重试")?;
+    window.state::<Session>().set_reading(restoring);
+    let view = window.add_child(builder, rect.position, rect.size).map_err(|_| {
+        window.state::<Session>().set_reading(false);
+        "无法打开 X 登录页，请重试"
+    })?;
     if !restoring {
         let _ = view.set_focus();
     }
-    Ok(LoginView { view, events, response, home, authorization_url, observed_home: false, reading: false })
+    Ok(LoginView { view, chrome, loaded, response, authorization_url, observed_home: false, reading: false })
 }
 
 impl LoginView {
@@ -325,7 +335,8 @@ impl LoginView {
             return Err("无法收起登录页");
         }
         close_popup(self.view.app_handle());
-        self.events.close();
+        self.response.close();
+        self.chrome = None;
         self.reading = true;
         if let Some(main) = self.view.get_webview("main") {
             let _ = main.set_focus();
@@ -334,13 +345,15 @@ impl LoginView {
     }
 
     /// 切换系统授权时隐藏表单，返回后继续使用原来的页面。
-    pub fn set_visible(&self, visible: bool) -> Result<(), &'static str> {
+    pub fn set_visible(&mut self, visible: bool) -> Result<(), &'static str> {
         if visible {
+            self.chrome = Some(LoginChrome::enter(&self.view.window(), true)?);
             self.view.show().map_err(|_| "无法恢复登录页")?;
             let _ = self.view.set_focus();
             return Ok(());
         }
         self.view.hide().map_err(|_| "无法切换登录方式")?;
+        self.chrome = None;
         close_popup(self.view.app_handle());
         if let Some(main) = self.view.get_webview("main") {
             let _ = main.set_focus();
@@ -359,29 +372,41 @@ impl LoginView {
         Ok(true)
     }
 
-    /// 同时处理普通导航和单页路由，优先接收本次授权回调。
+    /// 优先处理授权回调；普通导航与单页路由都等页面加载完且首页地址稳定后再切换。
     pub async fn wait(&mut self, progress: &Channel<&'static str>) -> LoginResponse {
+        let mut home_candidate = false;
         loop {
+            let ready = *self.loaded.borrow();
             tokio::select! {
                 biased;
                 outcome = self.response.recv() => {
                     return outcome.ok_or("登录页已关闭")?.map(LoginResult::Code);
                 },
-                Some(()) = self.home.recv() => {
-                    if !self.resume_authorization()? {
-                        return Ok(LoginResult::Home);
-                    }
-                }
-                Some(phase) = self.events.recv() => {
+                change = self.loaded.changed() => {
+                    change.map_err(|_| "登录页已关闭")?;
+                    home_candidate = false;
+                    let phase = if *self.loaded.borrow_and_update() { "ready" } else { "loading" };
                     let _ = progress.send(phase);
                 }
-                _ = tokio::time::sleep(Duration::from_millis(500)) => {
-                    if let Ok(url) = self.view.url() {
-                        let home = reached_home(&url);
-                        if home && !self.observed_home && !self.resume_authorization()? {
-                            return Ok(LoginResult::Home);
-                        }
-                        self.observed_home = home;
+                _ = tokio::time::sleep(Duration::from_millis(250)), if ready => {
+                    let Ok(url) = self.view.url() else {
+                        home_candidate = false;
+                        continue;
+                    };
+                    if !reached_home(&url) {
+                        self.observed_home = false;
+                        home_candidate = false;
+                        continue;
+                    }
+                    if self.observed_home || self.loaded.has_changed().unwrap_or(true) {
+                        continue;
+                    }
+                    if !home_candidate {
+                        home_candidate = true;
+                        continue;
+                    }
+                    if !self.resume_authorization()? {
+                        return Ok(LoginResult::Home);
                     }
                 }
             }

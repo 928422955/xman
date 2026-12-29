@@ -2,6 +2,7 @@
 import { forgetSession } from './auth'
 import type { ConnectionKind, ConnectionsResult } from './models'
 import { ProtocolError, request } from './transport'
+import { userStorage } from './storage'
 
 export type Home = { kind: 'following' } | { kind: 'forYou' }
 export type Explore = { kind: 'explore' }
@@ -23,9 +24,15 @@ export function isReading() {
 
 /** 发送一次阅读请求，并在会话过期时清理本地登录提示。 */
 async function submitRead(source: ReadingTarget, cursor: string | null) {
+  const storage = userStorage()
   activeReads += 1
   try {
-    return await request('timeline', { source, cursor })
+    const result = await request('timeline', { source, cursor })
+    if (storage !== userStorage()) {
+      throw new ProtocolError('cancelled')
+    }
+    storage.identify(result.account)
+    return result
   } catch (error) {
     if (error instanceof ProtocolError && error.code === 'expired') {
       forgetSession()

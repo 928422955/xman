@@ -1,7 +1,7 @@
 /** 正式版的更新提示与抽屉操作，进度只通知更新控件。 */
 import { createContext, useContext, type ReactNode } from 'react'
 import { Button } from '@animate-ui/react/primitives/buttons/button'
-import { Download, RotateCw } from 'lucide-react'
+import { Download, ExternalLink, RotateCw } from 'lucide-react'
 import { LoaderCircle } from '@/components/animate-ui/icons/loader-circle'
 import { useAppUpdate } from './useAppUpdate'
 
@@ -25,7 +25,7 @@ export function UpdateAction() {
   if (!update) {
     return null
   }
-  const Icon = update.status === 'ready' ? RotateCw : Download
+  const Icon = update.status === 'manual' ? ExternalLink : update.status === 'ready' ? RotateCw : Download
   return (
     <Button className="drawer-action" disabled={update.busy} onClick={() => { void update.advance() }}>
       {update.busy ? <LoaderCircle size={16} animate loop /> : <Icon size={16} />}

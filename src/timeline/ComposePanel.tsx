@@ -19,7 +19,7 @@ import { LoaderCircle } from '@/components/animate-ui/icons/loader-circle'
 import { Play } from '@/components/animate-ui/icons/play'
 import { X } from '@/components/animate-ui/icons/x'
 import { Tip } from '@/components/ui/tooltip'
-import { composePost, ProtocolError, uploadMedia, type Author } from '@/protocol'
+import { composePost, ProtocolError, uploadMedia, userStorage, useStorageId, type Author } from '@/protocol'
 import { Avatar } from './Avatar'
 import { QuoteCard } from './QuoteCard'
 import { statusUrl, type Post } from './posts'
@@ -46,8 +46,6 @@ interface UploadProgress {
 
 const maxLength = 280
 const maxParts = 25
-const draftPrefix = 'xman-compose-draft-v1:'
-
 /** 生成当前发帖目标的草稿键，新帖、回复和引用互不覆盖。 */
 function draftKey(target: ComposeTarget) {
   if (target.replyTo) {
@@ -59,45 +57,30 @@ function draftKey(target: ComposeTarget) {
   return 'new'
 }
 
-/** 按账号和发帖目标读取本地草稿，损坏或超长内容按无草稿处理。 */
-function readDraft(target: ComposeTarget, username: string): string[] | null {
-  try {
-    const raw = localStorage.getItem(draftPrefix + username.toLowerCase() + ':' + draftKey(target))
-    if (!raw) {
+/** 仅恢复当前用户草稿，旧版草稿必须有相同 ID 和用户名的首页快照佐证。 */
+async function readDraft(key: string, username?: string): Promise<string[] | null> {
+  const storage = userStorage()
+  let parts = await storage.read<string[]>('draft', key)
+  if (!parts && username && storage.id && storage === userStorage()) {
+    try {
+      const owner = JSON.parse(localStorage.getItem('xman-feed-v1:home:following') ?? 'null')?.account
+        ?? JSON.parse(localStorage.getItem('xman-legacy-draft-owner') ?? 'null')
+      if (owner?.id !== storage.id || owner.username !== username) {
+        return null
+      }
+      const legacyKey = 'xman-compose-draft-v1:' + username.toLowerCase() + ':' + key
+      const saved = JSON.parse(localStorage.getItem(legacyKey) ?? 'null')?.parts
+      if (Array.isArray(saved) && saved.every(item => typeof item === 'string')) {
+        parts = saved.slice(0, maxParts)
+        if (await storage.write('draft', key, parts)) {
+          localStorage.removeItem(legacyKey)
+        }
+      }
+    } catch {
       return null
     }
-    const value = JSON.parse(raw) as { parts?: unknown }
-    if (!Array.isArray(value.parts)) {
-      return null
-    }
-    const parts = value.parts.filter((part): part is string => typeof part === 'string').slice(0, maxParts)
-    return parts.some(part => part.trim()) ? parts : null
-  } catch {
-    return null
   }
-}
-
-/** 保存当前草稿，全部清空时移除对应记录。 */
-function writeDraft(target: ComposeTarget, username: string, parts: string[]) {
-  const key = draftPrefix + username.toLowerCase() + ':' + draftKey(target)
-  try {
-    if (!parts.some(part => part.trim())) {
-      localStorage.removeItem(key)
-      return
-    }
-    localStorage.setItem(key, JSON.stringify({ parts: parts.slice(0, maxParts), saved_at: Date.now() }))
-  } catch {
-    // 存储不可用时继续编辑，不影响本次发帖。
-  }
-}
-
-/** 删除当前发帖目标的本地草稿。 */
-function clearDraft(target: ComposeTarget, username: string) {
-  try {
-    localStorage.removeItem(draftPrefix + username.toLowerCase() + ':' + draftKey(target))
-  } catch {
-    // 存储不可用时无需额外处理。
-  }
+  return Array.isArray(parts) && parts.some(part => part.trim()) ? parts : null
 }
 
 /** 判断字符是否按双倍权重计入 X 字数。 */
@@ -161,9 +144,9 @@ export function ComposePanel({ target, account, navigation, onDisconnect }: Comp
   const uploads = useRef<Record<string, string>>({})
   const progress = useRef<UploadProgress | null>(null)
   const closeTimer = useRef<number | undefined>(undefined)
-  const accountNameRef = useRef('local')
-  accountNameRef.current = account?.username ?? 'local'
-  const [draftScope, setDraftScope] = useState<{ target: ComposeTarget; username: string } | null>(null)
+  const userId = useStorageId()
+  const edited = useRef(false)
+  const [draftScope, setDraftScope] = useState<ComposeTarget | null>(null)
   const { attachments, add: addAttachments, remove: removeAttachment, clearPart, clear: clearAttachments } = useComposeAttachments({
     onError: setError,
   })
@@ -183,13 +166,12 @@ export function ComposePanel({ target, account, navigation, onDisconnect }: Comp
   const canAddPart = parts.length < maxParts && !submitting && !posted
 
   useEffect(() => {
-    const username = accountNameRef.current
-    const saved = target ? readDraft(target, username) : null
-    const nextParts = saved ? saved.map(text => createPart(text)) : [createPart()]
-    setDraftScope(target ? { target, username } : null)
-    setParts(nextParts)
-    setActivePart(nextParts[0].id)
-    setRestoredDraft(Boolean(saved))
+    edited.current = false
+    const first = createPart()
+    setDraftScope(null)
+    setParts([first])
+    setActivePart(first.id)
+    setRestoredDraft(false)
     setError('')
     setPosted(false)
     setSubmitting(false)
@@ -202,18 +184,44 @@ export function ComposePanel({ target, account, navigation, onDisconnect }: Comp
   }, [target, clearAttachments])
 
   useEffect(() => {
-    if (!draftScope || posted) {
+    if (!target || !userId) {
       return
     }
-    writeDraft(draftScope.target, draftScope.username, parts.map(part => part.text))
-  }, [parts, posted, draftScope])
+    let cancelled = false
+    void readDraft(draftKey(target), account?.username).then(saved => {
+      if (cancelled) {
+        return
+      }
+      if (saved && !edited.current) {
+        const restored = saved.map(text => createPart(text))
+        setParts(restored)
+        setActivePart(restored[0].id)
+        setRestoredDraft(true)
+      }
+      setDraftScope(target)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [target, userId, account?.username])
 
   useEffect(() => {
-    if (!draftScope || !posted) {
+    if (!target || !userId) {
       return
     }
-    clearDraft(draftScope.target, draftScope.username)
-  }, [posted, draftScope])
+    const key = draftKey(target)
+    if (posted) {
+      void userStorage().write('draft', key, null)
+      return
+    }
+    if (draftScope !== target && !edited.current) {
+      return
+    }
+    if (edited.current) {
+      const texts = parts.map(part => part.text)
+      void userStorage().write('draft', key, texts.some(text => text.trim()) ? texts : null)
+    }
+  }, [parts, posted, draftScope, target, userId])
 
   useEffect(() => () => {
     window.clearTimeout(closeTimer.current)
@@ -242,6 +250,7 @@ export function ComposePanel({ target, account, navigation, onDisconnect }: Comp
     }
     partSequence.current += 1
     const id = 'part-' + partSequence.current
+    edited.current = true
     setParts(current => [...current, { id, text: '' }])
     setActivePart(id)
     requestAnimationFrame(() => textareas.current.get(id)?.focus())
@@ -261,6 +270,7 @@ export function ComposePanel({ target, account, navigation, onDisconnect }: Comp
       return
     }
     clearPart(id)
+    edited.current = true
     const next = parts.filter(part => part.id !== id)
     setParts(next)
     if (activePart === id) {
@@ -271,6 +281,7 @@ export function ComposePanel({ target, account, navigation, onDisconnect }: Comp
 
   /** 更新指定串帖正文并同步当前输入目标。 */
   function updatePart(id: string, value: string) {
+    edited.current = true
     setParts(current => current.map(part => (part.id === id ? { ...part, text: value } : part)))
   }
 

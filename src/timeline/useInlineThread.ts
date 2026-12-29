@@ -1,7 +1,7 @@
 /** 按需读取单条帖子的会话回复，首次展开先展示本地缓存。 */
 import { useEffect, useRef, useState } from 'react'
 import { isReading, ProtocolError, readPage, type Author, type Thread } from '@/protocol'
-import { isFeedFresh, newestPostId, readFeedCache, writeFeedCache } from './feedCache'
+import { isFeedFresh, newestPostId, readFeedCache, restoreFeedCache, writeFeedCache } from './feedCache'
 import { mergePosts, toPosts, type Post } from './posts'
 
 /** 合并新会话与旧缓存，保留已展开过的回复直到新结果到达。 */
@@ -100,7 +100,15 @@ export function useInlineThread(post: Post, onDisconnect?: (expired: boolean) =>
       return
     }
     activated.current = true
-    const cached = initial
+    void restoreThread()
+  }, [])
+
+  /** 仅在实际展开时读库，折叠后忽略迟到的结果。 */
+  async function restoreThread() {
+    const cached = initial ?? await restoreFeedCache(target)
+    if (!live.current) {
+      return
+    }
     if (cached) {
       const scoped = threadTree(cached.posts, post.id)
       const expected = post.public_metrics?.reply_count
@@ -132,7 +140,7 @@ export function useInlineThread(post: Post, onDisconnect?: (expired: boolean) =>
     if (!error) {
       void load()
     }
-  }, [])
+  }
 
   /** 延迟重试被取消的回复读取，读取器忙碌时继续等待而不抢占其他请求。 */
   function scheduleRetry() {

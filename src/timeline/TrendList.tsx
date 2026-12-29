@@ -5,7 +5,7 @@ import type { TimelineNavigation } from './useTimelineNavigation'
 
 interface TrendListProps {
   trends: Trend[]
-  navigation: TimelineNavigation
+  navigation: Pick<TimelineNavigation, 'searchFor' | 'openLink'>
 }
 
 /** 趋势数据不变时跳过整列重渲染，只跟随搜索与链接回调更新。 */
@@ -25,7 +25,7 @@ function isInternalUrl(target: URL) {
 }
 
 /** 把趋势跳转统一成站内搜索或外链，缺少地址时按趋势名称搜索。 */
-function openTrend(trend: Trend, navigation: TimelineNavigation) {
+function openTrend(trend: Trend, navigation: TrendListProps['navigation']) {
   if (!trend.url) {
     navigation.searchFor(trend.name)
     return

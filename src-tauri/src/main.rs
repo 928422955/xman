@@ -2,9 +2,13 @@
 
 mod auth;
 mod external;
+mod login_chrome;
 mod login_view;
 mod media;
+mod media_files;
 mod resource;
+mod shortcuts;
+mod storage;
 mod timeline;
 mod translate;
 mod updates;
@@ -21,6 +25,9 @@ fn main() {
         auth::cancel_login,
         auth::switch_login,
         auth::disconnect,
+        storage::user_storage,
+        shortcuts::window_shortcut,
+        shortcuts::set_window_shortcut,
         login_view::reload_login,
         timeline::timeline,
         timeline::connections,
@@ -39,23 +46,32 @@ fn main() {
         updates::download_update,
         updates::install_update,
         media::media_open,
+        media_files::media_image,
+        media_files::save_media,
         external::open_external
     ];
     let media_commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         media::media_state,
+        media_files::media_image,
+        media_files::save_media,
         media::media_close,
         media::media_video
     ];
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(shortcuts::WindowShortcut::default())
         .manage(auth::Session::default())
         .manage(window_state::WindowState::default())
         .manage(media::MediaPool::default())
         .manage(updates::PendingUpdate::default())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.on_menu_event(login_chrome::handle_menu);
             if updates::enabled(app.handle()) {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             window_state::restore(app);
+            shortcuts::restore(app.handle());
             media::warm(app.handle());
             Ok(())
         })

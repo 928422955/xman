@@ -29,8 +29,8 @@ export function LoginEntry({ phase, error, signIn, cancel }: LoginEntryProps) {
           <img src={icon} width="80" height="80" className="mx-auto" draggable={false} alt="" />
           <h1 className="mt-3 text-[30px] font-semibold tracking-[-0.04em]">XMan</h1>
           <Button className="login-action mt-10" disabled={phase !== 'idle'} onClick={signIn} aria-live="polite">
-            {phase !== 'idle' && <LoaderCircle size={17} animate />}
-            {labels[phase]}
+            {phase !== 'idle' && !error && <LoaderCircle size={17} animate />}
+            {phase === 'browser' && error ? '浏览器登录未完成' : labels[phase]}
           </Button>
           <div className="mt-3 min-h-12 text-[13px] text-muted-foreground">
             {phase === 'browser' && <Button onClick={cancel} tapScale={0.98}>返回登录页</Button>}

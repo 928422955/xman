@@ -1,21 +1,18 @@
 name: Desktop
+run-name: XMan ${{ github.ref_name }}
 
 on:
   push:
-    branches: ['**']
-    tags: ['v*']
-  pull_request:
-    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+concurrency: desktop-${{ github.ref }}
 
 jobs:
   check:
+    if: github.event.created
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -26,7 +23,6 @@ jobs:
         with:
           node-version: 24
       - name: 校验发布标签和来源
-        if: github.ref_type == 'tag'
         env:
           TAURI_SIGNING_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
         run: |
@@ -38,7 +34,6 @@ jobs:
 
   bundle:
     needs: check
-    if: github.event_name == 'push' && github.ref_type == 'tag'
     strategy:
       fail-fast: false
       matrix:

@@ -18,7 +18,7 @@ export interface NotificationItem extends Notification {
 function previewImageUrl(url: string) {
   try {
     const target = new URL(url)
-    if (target.hostname === 'pbs.twimg.com') {
+    if (target.hostname === 'pbs.twimg.com' && target.pathname.startsWith('/media/')) {
       target.searchParams.set('name', 'large')
     }
     return target.toString()

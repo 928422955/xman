@@ -1,7 +1,7 @@
 /** 每个阅读页面单独保存列表、分页、滚动位置和未读提示。 */
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { auth, isReading, markNotificationsRead, ProtocolError, readPage, type Author, type Profile, type ReadingTarget, type Trend } from '@/protocol'
-import { isFeedFresh, newestPostId, newerStatus, readFeedCache, writeFeedCache } from './feedCache'
+import { isFeedFresh, newestPostId, newerStatus, readFeedCache, restoreFeedCache, writeFeedCache } from './feedCache'
 import { mergeNotifications, mergePosts, toNotifications, toPosts, type NotificationItem, type Post } from './posts'
 
 export type FeedState = ReturnType<typeof useFeed>
@@ -76,6 +76,7 @@ export function useFeed(
   refreshKey = 0,
 ) {
   const [initial] = useState(() => readFeedCache(target))
+  const [restored, setRestored] = useState(Boolean(initial))
   const [account, setAccount] = useState<Author | null | undefined>(initial?.account)
   const [profile, setProfile] = useState<Profile | null | undefined>(initial?.profile)
   const loaded = account !== undefined
@@ -100,6 +101,7 @@ export function useFeed(
   const [pending, setPending] = useState<Post[]>()
   const [entering, setEntering] = useState<string[]>([])
   const [loading, setLoading] = useState<'refresh' | 'more'>()
+  const [initialRetry, setInitialRetry] = useState<'waiting' | 'attempted'>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
@@ -116,10 +118,45 @@ export function useFeed(
   ).values()).slice(0, 3)
 
   useEffect(() => {
-    if (web && active && !error && !loading && (!loaded || !refreshed.current)) {
-      void load()
+    if (!active || restored || loaded) {
+      return
     }
-  }, [web, active, loaded, error, loading])
+    let cancelled = false
+    const source = targetRef.current
+    void restoreFeedCache(source).then(cached => {
+      if (cancelled || busy.current) {
+        return
+      }
+      if (cached) {
+        setAccount(cached.account)
+        setProfile(cached.profile)
+        setWatermark(cached.newest_id)
+        setFeed({
+          posts: cached.posts, notifications: cached.notifications ?? [], trends: cached.trends ?? [],
+          users: cached.users ?? [], cursor: cached.cursor, topCursor: cached.top_cursor,
+        })
+        refreshed.current = isFeedFresh(cached)
+        if (source.kind === 'notifications' && cached.top_cursor) {
+          void markNotificationsRead(source.filter, cached.top_cursor).catch(() => {})
+        }
+      }
+      setRestored(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [active, restored, loaded])
+
+  useEffect(() => {
+    if (!web || !active || !restored || error || loading || (loaded && refreshed.current)) {
+      return
+    }
+    if (initialRetry === 'waiting') {
+      const timer = window.setTimeout(() => setInitialRetry('attempted'), 800)
+      return () => window.clearTimeout(timer)
+    }
+    void load()
+  }, [web, active, restored, loaded, error, loading, initialRetry])
 
   useEffect(() => {
     if (seenRefresh.current === refreshKey) {
@@ -201,6 +238,7 @@ export function useFeed(
       return false
     }
     busy.current = true
+    setRestored(true)
     if (!next) {
       lastChecked.current = Date.now()
     }
@@ -333,6 +371,11 @@ export function useFeed(
         return true
       }
       if (background) {
+        return true
+      }
+      if (web && !loaded && !next && !initialRetry && liveTimeline(target)
+        && reason instanceof ProtocolError && reason.retryableRead) {
+        setInitialRetry('waiting')
         return true
       }
       if (reason instanceof ProtocolError && reason.code === 'cursorLost') {

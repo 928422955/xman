@@ -108,6 +108,7 @@ export function PostText({ text, className, onOpenPost, onLink, onProfile, onSea
       <a
         key={index}
         href={entity.href}
+        data-username={entity.kind === 'mention' ? entity.text.slice(1) : undefined}
         className="post-entity"
         draggable={false}
         onClick={event => activateEntity(entity, event, { onLink, onProfile, onSearch })}

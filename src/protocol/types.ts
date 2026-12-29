@@ -17,7 +17,18 @@ export type RelationshipAction = 'follow' | 'mute' | 'block'
 export interface RelationshipResult { state: 'ok'; active: boolean }
 
 export interface Commands {
-  check_update: { input: undefined; output: { version: string; ready: boolean } | null }
+  window_shortcut: { input: undefined; output: string | null }
+  set_window_shortcut: { input: { value: string | null }; output: string | null }
+  user_storage: {
+    input: {
+      userId: string
+      table: 'feed' | 'history' | 'connections' | 'translation' | 'draft'
+      key: string
+      operation: { action: 'read' | 'delete' } | { action: 'write'; value: unknown }
+    }
+    output: unknown
+  }
+  check_update: { input: undefined; output: { version: string; ready: boolean } | { releases: string } | null }
   download_update: { input: { progress: Channel<number> }; output: void }
   install_update: { input: undefined; output: void }
   connected: { input: { resumeWeb: boolean }; output: LoginKind | null }
@@ -44,6 +55,8 @@ export interface Commands {
   media_state: { input: undefined; output: MediaPayload | null }
   media_close: { input: undefined; output: void }
   media_video: { input: { url: string }; output: ArrayBuffer }
+  media_image: { input: { url: string }; output: ArrayBuffer }
+  save_media: { input: { url: string; video: boolean }; output: boolean }
 }
 
 export type CommandName = keyof Commands

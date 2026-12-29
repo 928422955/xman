@@ -1,11 +1,12 @@
 /** 媒体窗口的视频播放层，使用自绘控制条替代原生控件。 */
 import type { CSSProperties, ChangeEvent, KeyboardEvent, SyntheticEvent } from 'react'
-import { Maximize, Minimize, Pause, Volume2, VolumeX } from 'lucide-react'
+import { Maximize, Minimize, Pause, Play as PlayIcon, Volume2, VolumeX } from 'lucide-react'
 import { Button } from '@animate-ui/react/primitives/buttons/button'
 import { IconButton } from '@animate-ui/react/primitives/buttons/icon'
 import { LoaderCircle } from '@/components/animate-ui/icons/loader-circle'
 import { Play } from '@/components/animate-ui/icons/play'
 import { RefreshCw } from '@/components/animate-ui/icons/refresh-cw'
+import { provideActions } from '@/components/ui/ActionMenu'
 import { Tip } from '@/components/ui/tooltip'
 import { useVideoPlayer } from './useVideoPlayer'
 
@@ -86,6 +87,15 @@ export function VideoPlayer({ src, poster, active, gif }: VideoPlayerProps) {
     <div
       ref={stageRef}
       className="media-video-stage"
+      onContextMenu={event => {
+        if (!error && active) {
+          provideActions(event.nativeEvent, [
+            { label: playing ? '暂停' : '播放', icon: playing ? Pause : PlayIcon, run: togglePlay },
+            { label: muted ? '取消静音' : '静音', icon: muted ? VolumeX : Volume2, run: toggleMute },
+            { label: fullscreen ? '退出全屏' : '全屏', icon: fullscreen ? Minimize : Maximize, run: toggleFullscreen },
+          ])
+        }
+      }}
       onPointerDown={stopLightboxGesture}
       onPointerMove={stopLightboxGesture}
       onPointerUp={stopLightboxGesture}

@@ -1,8 +1,8 @@
 /** 将后台检查和用户主动下载、重启分开，关闭抽屉不影响进行中的下载。 */
 import { useEffect, useEffectEvent, useState } from 'react'
-import { ProtocolError, updates } from '@/protocol'
+import { openExternal, ProtocolError, updates } from '@/protocol'
 
-type Status = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
+type Status = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'manual'
 const labels: Record<Status, string> = {
   idle: '检查更新',
   checking: '检查中…',
@@ -11,12 +11,14 @@ const labels: Record<Status, string> = {
   downloading: '正在下载',
   ready: '重启并更新',
   installing: '正在安装…',
+  manual: '查看发布页',
 }
 
 /** 自动检查静默失败，手动操作失败则保留当前步骤供重试。 */
 export function useAppUpdate() {
   const [status, setStatus] = useState<Status>('idle')
   const [version, setVersion] = useState('')
+  const [releases, setReleases] = useState('')
   const [percent, setPercent] = useState(0)
   const [error, setError] = useState('')
   const busy = status === 'checking' || status === 'downloading' || status === 'installing'
@@ -28,6 +30,10 @@ export function useAppUpdate() {
     }
     setError('')
     try {
+      if (status === 'manual' && !background) {
+        await openExternal(releases)
+        return
+      }
       if (status === 'ready') {
         setStatus('installing')
         await updates.install()
@@ -42,6 +48,11 @@ export function useAppUpdate() {
       }
       setStatus('checking')
       const next = await updates.check()
+      if (next && 'releases' in next) {
+        setReleases(next.releases)
+        setStatus('manual')
+        return
+      }
       setVersion(next?.version ?? '')
       if (next) {
         setStatus(next.ready ? 'ready' : 'available')

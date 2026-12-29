@@ -1,5 +1,7 @@
 /** 主窗口在同一个阅读区域内组合顶栏、各页面列表和按需导航抽屉。 */
 import { useCallback, useState } from 'react'
+import { ActionMenu } from '@/components/ui/ActionMenu'
+import { timelineActions } from './contextActions'
 import { ComposePanel } from './ComposePanel'
 import { ConnectionsPage } from './ConnectionsPage'
 import { FeedList } from './FeedList'
@@ -7,12 +9,12 @@ import { GlassTopbar } from './GlassTopbar'
 import { NavigationDrawer } from './NavigationDrawer'
 import { PostItem } from './PostItem'
 import { ReadingPage } from './ReadingPage'
-import { SearchResults } from './SearchResults'
-import { SearchToolbar } from './SearchToolbar'
+import { SearchPage } from './SearchPage'
 import { useFeed } from './useFeed'
 import { useTopbarScroll } from './useTopbarScroll'
 import { useTimelineNavigation } from './useTimelineNavigation'
 import { useTimelineShortcuts } from './useTimelineShortcuts'
+import { useUnreadNotifications } from './useUnreadNotifications'
 
 interface TimelineProps {
   web: boolean
@@ -30,7 +32,7 @@ const notificationTargets = notificationFilters.map(filter => ({ kind: 'notifica
 export function Timeline({ web, onDisconnect }: TimelineProps) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const navigation = useTimelineNavigation(web)
-  const { panel, tab, remote, stack, detail, notificationFilter } = navigation
+  const { panel, tab, stack, detail, notificationFilter } = navigation
   const home = panel === 'home' && !detail
   const searching = panel === 'search' && !detail
   const notifications = web && panel === 'notifications' && !detail
@@ -41,6 +43,7 @@ export function Timeline({ web, onDisconnect }: TimelineProps) {
   const coveredNotifications = Boolean(detail) && panel === 'notifications'
   const coveredSearch = Boolean(detail) && panel === 'search'
   const source = useFeed(following, active, web, onDisconnect, navigation.refreshKey)
+  useUnreadNotifications(web && source.loaded && !notifications, navigation.setUnread)
   useTopbarScroll(source.viewport, active)
 
   /** 从顶栏或抽屉打开导航。 */
@@ -56,7 +59,7 @@ export function Timeline({ web, onDisconnect }: TimelineProps) {
 
   useTimelineShortcuts(navigation, toggleDrawer, source.account)
 
-  return (
+  const content = (
     <div className="window timeline-window">
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div
@@ -100,36 +103,13 @@ export function Timeline({ web, onDisconnect }: TimelineProps) {
             <ReadingPage {...common} target={bookmarks} active={!detail && panel === 'bookmarks'} covered={coveredBookmarks} />
           </>
         )}
-        <div
-          className="reading-page"
-          hidden={!searching && !coveredSearch}
-          data-covered={!searching && coveredSearch || undefined}
-          data-page-active={searching || undefined}
-          data-kind="search"
-        >
-          {(searching || coveredSearch) && (
-            <GlassTopbar
-              navigation={navigation}
-              account={source.account}
-              refresh={{
-                disabled: !remote,
-                onRefresh: () => { if (remote) { navigation.submit(remote.order) } },
-              }}
-              onMore={openDrawer}
-            />
-          )}
-          <SearchToolbar navigation={navigation} />
-          {remote ? (
-            <ReadingPage {...common} key={navigation.searchRevision} target={remote} active={searching} covered={coveredSearch} />
-          ) : (
-            <SearchResults
-              posts={source.feed.posts}
-              navigation={navigation}
-              account={source.account}
-              onDisconnect={onDisconnect}
-            />
-          )}
-        </div>
+        {(searching || coveredSearch) && (
+          <SearchPage
+            {...common}
+            active={searching}
+            posts={source.feed.posts}
+          />
+        )}
         {stack.map((level, index) => {
           if (!web && 'post' in level && level.post) {
             return (
@@ -190,4 +170,5 @@ export function Timeline({ web, onDisconnect }: TimelineProps) {
       />
     </div>
   )
+  return <ActionMenu resolve={(target, actions) => timelineActions(target, actions, navigation)}>{content}</ActionMenu>
 }

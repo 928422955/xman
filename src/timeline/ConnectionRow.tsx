@@ -115,7 +115,7 @@ export const ConnectionRow = memo(function ConnectionRow({ user, account, list, 
     : (user.follows_you ? '回关' : '关注')
 
   return (
-    <article className="connection-row">
+    <article className="connection-row" data-username={user.username}>
       <Button
         className="connection-avatar"
         aria-label={'查看 ' + user.name + ' 的主页'}

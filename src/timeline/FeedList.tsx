@@ -425,7 +425,7 @@ export function FeedList({
             ))}
           </div>
         )}
-        {!notifications && !media && (
+        {!notifications && !media && !people && (
           <PostList
             posts={visiblePosts}
             focalPost={focalPost}

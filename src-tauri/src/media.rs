@@ -82,11 +82,11 @@ impl Default for MediaPool {
 }
 
 /// 校验媒体地址只来自 X 的图片或视频域名，并区分图片与视频用途。
-fn valid_source(value: &str, video: bool) -> bool {
+pub(crate) fn valid_source(value: &str, video: bool) -> bool {
     let Ok(url) = tauri::Url::parse(value) else {
         return false;
     };
-    if url.scheme() != "https" {
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
         return false;
     }
     match (video, url.host_str()) {
@@ -128,7 +128,7 @@ fn validate(items: &[MediaItem]) -> Result<(), &'static str> {
 
 /// 创建隐藏的媒体窗口，复用主界面的前端资源和液态玻璃样式。
 fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("XMan")
         .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
         .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
@@ -137,8 +137,13 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
         .resizable(true)
         .shadow(true)
         .theme(Some(tauri::Theme::Dark))
-        .background_color(tauri::window::Color(11, 12, 14, 255))
-        .build()
+        .background_color(tauri::window::Color(10, 11, 13, 255));
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(14.0, 34.0));
+    builder.build()
 }
 
 /// 在启动阶段预热所有待命窗口，后续打开图片和视频无需等待 WebView 初始化。

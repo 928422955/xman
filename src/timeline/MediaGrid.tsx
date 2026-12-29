@@ -26,6 +26,8 @@ export function MediaGrid({ posts }: { posts: Post[] }) {
         return (
           <Button
             key={post.id}
+            data-media-url={cover.payload.url}
+            data-media-video={video}
             className="post-open relative aspect-square overflow-hidden bg-muted"
             tapScale={0.985}
             aria-label={cover.item.alt_text || post.text || (video ? '播放视频' : '查看媒体')}

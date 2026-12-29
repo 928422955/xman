@@ -3,6 +3,8 @@
   "windows": ["media-*"],
   "webviews": ["media-*"],
   "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

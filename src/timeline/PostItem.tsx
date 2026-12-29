@@ -14,6 +14,7 @@ import {
 import { Bookmark as AnimatedBookmark } from '@/components/animate-ui/icons/bookmark'
 import { Heart as AnimatedHeart } from '@/components/animate-ui/icons/heart'
 import { LoaderCircle } from '@/components/animate-ui/icons/loader-circle'
+import { provideActions, type Actions } from '@/components/ui/ActionMenu'
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tip } from '@/components/ui/tooltip'
 import {
@@ -25,7 +26,8 @@ import { Gallery } from './Gallery'
 import { LinkCard } from './LinkCard'
 import { PostText } from './PostText'
 import { QuoteCard } from './QuoteCard'
-import { profileUrl, type Post } from './posts'
+import { postCopyActions } from './contextActions'
+import { profileUrl, statusUrl, type Post } from './posts'
 import { useInlineThread } from './useInlineThread'
 import { useTranslation } from './useTranslation'
 
@@ -271,7 +273,7 @@ function PostContent({
   const { spring } = useMotionTokens()
   const metrics = post.public_metrics
   const date = post.created_at ? new Date(post.created_at) : undefined
-  const url = 'https://x.com/' + (post.author?.username ?? 'i') + '/status/' + post.id
+  const url = statusUrl(post)
   const author = post.author
   const body = post.text || (post.has_video ? '视频' : '查看图片帖')
   const replyCount = counts.format(metrics?.reply_count ?? 0)
@@ -599,6 +601,27 @@ function PostContent({
     }
   }
 
+  /** 按右键触发时的状态组合常用操作，不在滚动时创建菜单。 */
+  function contextActions(): Actions {
+    const actions = postCopyActions(post)
+    if (translation.available) {
+      actions.push({ label: translationLabel, icon: Languages, disabled: translation.loading, run: translation.toggle })
+    }
+    if (onCompose) {
+      actions.push(null,
+        { label: '回复', icon: MessageCircle, run: replyFromMenu },
+        { label: '引用', icon: Quote, run: quoteFromMenu },
+        { label: bookmarkTip, icon: BookmarkIcon, disabled: pending.includes('bookmark'), run: () => react('bookmark') },
+      )
+    }
+    actions.push(null)
+    if (author && onProfile) {
+      actions.push({ label: '查看作者主页', icon: UserRound, run: openAuthor })
+    }
+    actions.push({ label: '在浏览器中打开', icon: ExternalLink, run: openInBrowser })
+    return actions
+  }
+
   if (deleted) {
     return null
   }
@@ -606,13 +629,14 @@ function PostContent({
   const avatarSize = compact ? 'size-8' : 'size-[42px]'
   const nameSize = compact ? 'text-sm' : 'text-[15px]'
   const article = (
-    <article className={classes} onKeyDown={onArticleKeyDown}>
+    <article className={classes} onKeyDown={onArticleKeyDown} onContextMenu={event => provideActions(event.nativeEvent, contextActions())}>
       {author && onProfile ? (
         <Tip label="查看作者主页">
           <button
             type="button"
             className={avatarSize + ' mt-0.5 rounded-full'}
             data-author
+            data-username={author.username}
             aria-label="查看作者主页"
             onClick={event => onProfile(author, event.currentTarget)}
           >
@@ -629,6 +653,7 @@ function PostContent({
             {onProfile ? (
               <button
                 type="button"
+                data-username={post.reposted_by.username}
                 onClick={event => onProfile(post.reposted_by!, event.currentTarget)}
               >
                 {post.reposted_by.name} 转发了
@@ -647,6 +672,7 @@ function PostContent({
             <button
               type="button"
               className={'truncate font-semibold text-foreground hover:underline ' + nameSize}
+              data-username={author.username}
               onClick={event => onProfile(author, event.currentTarget)}
             >
               {author.name}
@@ -655,7 +681,7 @@ function PostContent({
             <strong className={'truncate font-semibold text-foreground ' + nameSize}>{author?.name ?? post.author_id}</strong>
           )}
           {author?.is_verified && <BadgeCheck size={14} className="post-verified" aria-label="已认证" />}
-          {post.author && <span className="truncate">@{post.author.username}</span>}
+          {post.author && <span className="truncate" data-username={post.author.username}>@{post.author.username}</span>}
           {(date || post.time_label) && <span className="shrink-0 opacity-60" aria-hidden="true">·</span>}
           {date && Number.isFinite(date.getTime()) && <time className="shrink-0" dateTime={post.created_at}>{dateFormat.format(date)}</time>}
           {!date && post.time_label && <span className="shrink-0">{post.time_label}</span>}

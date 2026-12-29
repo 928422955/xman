@@ -1,10 +1,7 @@
 /** 管理单条帖子的译文展开、缓存和失败重试。 */
 import { useRef, useState } from 'react'
-import { ProtocolError, translateText } from '@/protocol'
+import { ProtocolError, translateText, userStorage } from '@/protocol'
 import type { Post } from './posts'
-
-const prefix = 'xman-feed-v1:translation:'
-const maxAge = 30 * 24 * 60 * 60 * 1000
 
 interface CachedTranslation {
   source_text: string
@@ -28,40 +25,6 @@ export function canTranslate(text: string) {
   return /[A-Za-z\u00c0-\u024f\u0400-\u04ff]/.test(value)
 }
 
-/** 读取仍与正文匹配的本地译文，过期或损坏时返回空。 */
-function readCache(id: string, text: string) {
-  try {
-    const raw = localStorage.getItem(prefix + id)
-    if (!raw) {
-      return null
-    }
-    const value = JSON.parse(raw) as Partial<CachedTranslation>
-    if (value.source_text !== text || typeof value.text !== 'string' || typeof value.saved_at !== 'number') {
-      return null
-    }
-    if (Date.now() - value.saved_at > maxAge) {
-      return null
-    }
-    return { text: value.text, source: value.source ?? 'auto' }
-  } catch {
-    return null
-  }
-}
-
-/** 写入译文缓存，存储不可用时只保留当前展开结果。 */
-function writeCache(id: string, text: string, result: { text: string; source: string }) {
-  try {
-    localStorage.setItem(prefix + id, JSON.stringify({
-      source_text: text,
-      text: result.text,
-      source: result.source,
-      saved_at: Date.now(),
-    }))
-  } catch {
-    // 存储不可用时只展示当前译文。
-  }
-}
-
 /** 首次展开先读缓存再请求翻译，失败后允许在同一位置重试。 */
 export function useTranslation(post: Post) {
   const available = canTranslate(post.text)
@@ -77,21 +40,21 @@ export function useTranslation(post: Post) {
     if (busy.current || !available) {
       return
     }
-    const cached = readCache(post.id, post.text)
-    if (cached) {
-      setTranslation(cached.text)
-      setSource(cached.source)
-      setError('')
-      return
-    }
+    const storage = userStorage()
     busy.current = true
     setLoading(true)
     setError('')
     try {
+      const cached = await storage.read<CachedTranslation>('translation', post.id)
+      if (cached?.source_text === post.text && cached.text) {
+        setTranslation(cached.text)
+        setSource(cached.source)
+        return
+      }
       const result = await translateText(post.id, 'zh-CN')
       setTranslation(result.text)
       setSource(result.source)
-      writeCache(post.id, post.text, result)
+      void storage.write('translation', post.id, { ...result, source_text: post.text, saved_at: Date.now() })
     } catch (reason) {
       setError(reason instanceof ProtocolError && reason.message || '翻译失败')
     } finally {

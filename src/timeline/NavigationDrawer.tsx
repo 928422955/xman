@@ -12,6 +12,7 @@ import { LogOut } from '@/components/animate-ui/icons/log-out'
 import { Search } from '@/components/animate-ui/icons/search'
 import { UserRound } from '@/components/animate-ui/icons/user-round'
 import { AppearanceMenu } from '@/components/AppearanceMenu'
+import { ShortcutMenu } from '@/components/ShortcutMenu'
 import type { Author } from '@/protocol'
 import { UpdateAction } from '@/updates/AppUpdate'
 import { Avatar } from './Avatar'
@@ -205,6 +206,7 @@ export function NavigationDrawer({ open, onOpenChange, account, navigation, sign
           <div className="drawer-spacer" />
           <div className="drawer-footer">
             <AppearanceMenu side="right" variant="row" />
+            <ShortcutMenu />
             <UpdateAction />
             <Button className="drawer-action" onClick={signOutNow}>
               <LogOut size={16} animateOnHover />退出登录

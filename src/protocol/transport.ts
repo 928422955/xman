@@ -2,8 +2,15 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { CommandName, Input, Output } from './types'
 
+const transientReadErrors = new Set(['连接 X 失败，请检查网络', '无法读取 X 响应', 'X 暂时无法返回数据'])
+
 export class ProtocolError extends Error {
   readonly code: 'cancelled' | 'expired' | 'cursorLost' | 'failed'
+
+  /** 仅允许网络和服务端临时故障触发读取重试。 */
+  get retryableRead() {
+    return this.code === 'failed' && transientReadErrors.has(this.message)
+  }
 
   /** 保留可识别的控制信号，其他错误只向界面返回可读消息。 */
   constructor(reason: unknown) {

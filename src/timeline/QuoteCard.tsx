@@ -1,9 +1,11 @@
 /** 引用帖卡片：复用正文和媒体渲染，点击空白区域进入被引用会话。 */
-import { BadgeCheck } from 'lucide-react'
+import { BadgeCheck, MessageSquare } from 'lucide-react'
+import { provideActions } from '@/components/ui/ActionMenu'
 import type { Author } from '@/protocol'
 import { Avatar } from './Avatar'
 import { Gallery } from './Gallery'
 import { PostText } from './PostText'
+import { postCopyActions } from './contextActions'
 import type { Post } from './posts'
 
 interface QuoteCardProps {
@@ -21,7 +23,7 @@ export function QuoteCard({ post, interactive = true, onOpen, onProfile, onLink,
   const body = post.text || (post.has_video ? '视频' : '查看图片帖')
   const content = (
     <>
-      <header className="quote-head">
+      <header className="quote-head" data-username={author?.username}>
         <span className="quote-avatar"><Avatar user={author} /></span>
         {author && onProfile ? (
           <button
@@ -64,6 +66,13 @@ export function QuoteCard({ post, interactive = true, onOpen, onProfile, onLink,
       role="button"
       tabIndex={0}
       className="quote-card is-interactive"
+      onContextMenu={event => {
+        const origin = event.currentTarget
+        provideActions(event.nativeEvent, [
+          { label: '查看引用帖', icon: MessageSquare, run: () => onOpen(post, origin) },
+          ...postCopyActions(post),
+        ])
+      }}
       onClick={event => {
         if (!window.getSelection()?.toString()) {
           onOpen(post, event.currentTarget)

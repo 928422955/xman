@@ -9,7 +9,7 @@ interface LinkCardProps {
 /** 标题、域名和缩略图按可用空间自适应，缺图时保持纯文本卡片。 */
 export function LinkCard({ card, onOpen }: LinkCardProps) {
   return (
-    <button type="button" className="link-card" onClick={() => onOpen(card.url)}>
+    <button type="button" className="link-card" data-link={card.url} onClick={() => onOpen(card.url)}>
       <span className="link-card-body">
         <span className="link-card-domain">{card.domain}</span>
         <span className="link-card-title">{card.title}</span>

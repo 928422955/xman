@@ -38,13 +38,13 @@ function isTypingTarget(target: EventTarget | null) {
 /** 全窗口只注册一个键盘监听，避免已隐藏页面同时刷新。 */
 export function useTimelineShortcuts(navigation: TimelineNavigation, toggleDrawer: () => void, account?: Author | null) {
   const {
-    navigate, back, detail, panel, web, searchBox, submit, remote, setTab, openComposer, openProfile,
+    navigate, back, detail, panel, web, searchBox, setTab, openComposer, openProfile,
   } = navigation
 
   /** 输入法、图片预览及账号菜单优先处理按键。 */
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing
-      || document.querySelector('[role="dialog"], [data-slot="popover-content"]')) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229
+      || document.querySelector('[role="dialog"], [role="menu"], [data-slot="popover-content"]')) {
       return
     }
     const key = event.key.toLowerCase()
@@ -111,10 +111,6 @@ export function useTimelineShortcuts(navigation: TimelineNavigation, toggleDrawe
         if (event.repeat) {
           return
         }
-        if (!detail && panel === 'search' && remote) {
-          submit(remote.order)
-          return
-        }
         document.querySelector<HTMLButtonElement>('[data-page-active] [data-refresh]')?.click()
       }
       return
@@ -127,12 +123,8 @@ export function useTimelineShortcuts(navigation: TimelineNavigation, toggleDrawe
       back()
       return
     }
-    if (event.target === searchBox.current && (key === 'arrowdown' || key === 'enter')) {
+    if (event.target === searchBox.current && key === 'arrowdown') {
       event.preventDefault()
-      if (key === 'enter' && web) {
-        submit(remote?.order ?? 'top')
-        return
-      }
       moveFocus(1)
       return
     }

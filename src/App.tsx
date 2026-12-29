@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@animate-ui/react/primitives/buttons/button'
 import { Login } from './login/Login'
-import { auth, type LoginKind } from './protocol'
+import { auth, resetStorage, type LoginKind } from './protocol'
 import { clearFeedCache } from './timeline/feedCache'
 import { Timeline } from './timeline/Timeline'
 
@@ -39,6 +39,7 @@ export function App() {
 
   /** 用户退出或站点确认失效后返回登录入口。 */
   function disconnect(sessionExpired: boolean) {
+    resetStorage()
     clearFeedCache()
     setExpired(sessionExpired)
     setConnected(null)
