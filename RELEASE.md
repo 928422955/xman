@@ -24,12 +24,12 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 
 Desktop 流水线仅在推送新的 `v主版本.次版本.修订号` 标签时构建。普通分支推送和 PR 不触发。请在提交前运行 `pnpm exec tsc --noEmit` 和 `cargo test --locked --manifest-path src-tauri/Cargo.toml`。
 
-1. 递增 `package.json` 和 `src-tauri/Cargo.toml` 的版本号，运行 `cargo check --manifest-path src-tauri/Cargo.toml` 同步锁文件。
-2. 审查并提交变更，先推送到 `main`。
-3. 在要发布的提交上打标签并单独推送。标签必须与 `package.json` 版本一致，且提交必须已在 `main` 历史中。
+发布版本只取自 Git 标签，不需要手改版本文件。流水线在临时构建目录同步 `package.json`、`Cargo.toml` 和 `Cargo.lock`，应用、安装包和更新清单使用同一版本。不会自动向 `main` 提交变更。
+
+先将要发布的提交推送到 `main`，再选择一个高于当前正式版的标签，例如：
 
 ```sh
-tag="v$(node -p "require('./package.json').version")"
+tag=v0.2.1
 git tag -a "$tag" -m "XMan $tag"
 git push origin "refs/tags/$tag"
 ```

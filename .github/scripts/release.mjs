@@ -1,15 +1,29 @@
-/** 发布标签与应用版本必须一致，三端签名产物齐全后才生成更新清单。 */
+/** 以 Git 标签为唯一发布版本，三端签名产物齐全后才生成更新清单。 */
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 const tag = process.env.GITHUB_REF_NAME
 const repository = process.env.GITHUB_REPOSITORY
-if (!repository || !/^\d+\.\d+\.\d+$/.test(version) || tag !== 'v' + version) {
-  throw new Error('发布标签必须与 package.json 一致：v' + version)
+if (!repository || !/^v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(tag)) {
+  throw new Error('发布标签必须为 v主版本.次版本.修订号，例如 v0.2.1')
 }
 
+const version = tag.slice(1)
 const releases = 'https://github.com/' + repository + '/releases'
+
+/** 只改构建副本中 XMan 自身的版本，保持依赖锁定并兼容 Windows 换行。 */
+function syncVersion() {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+  const crateVersion = /^(name = "xman"\r?\nversion = ")[^"]+"/m
+  for (const file of ['src-tauri/Cargo.toml', 'src-tauri/Cargo.lock']) {
+    const source = readFileSync(file, 'utf8')
+    if (!crateVersion.test(source)) {
+      throw new Error('找不到 XMan 版本：' + file)
+    }
+    writeFileSync(file, source.replace(crateVersion, (_, prefix) => prefix + version + '"'))
+  }
+  writeFileSync('package.json', JSON.stringify({ ...pkg, version }, null, 2) + '\n')
+}
 
 /** 签名公钥和更新地址只合并进本次发布构建，不改变本地开发配置。 */
 function configure() {
@@ -17,6 +31,10 @@ function configure() {
   if (!pubkey) {
     throw new Error('请先设置 TAURI_SIGNING_PUBLIC_KEY')
   }
+  if (!process.env.GITHUB_ENV) {
+    throw new Error('仅在 GitHub Actions 构建环境中同步版本')
+  }
+  syncVersion()
   const config = {
     version,
     bundle: { createUpdaterArtifacts: true },
