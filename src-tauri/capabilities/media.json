@@ -1,0 +1,9 @@
+{
+  "identifier": "media-window",
+  "windows": ["media-*"],
+  "webviews": ["media-*"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}
